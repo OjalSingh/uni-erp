@@ -32,6 +32,12 @@ interface Cert {
   partOne: PartOne | null
 }
 
+interface Filters {
+  centers: { _id: string; code: string; name: string; students: number }[]
+  courses: { _id: string; name: string }[]
+  byCenter: { center: string; course: string; students: number }[]
+}
+
 type Mode = 'stationery' | 'plain' | 'template'
 type Paper = 'letter' | 'a4'
 
@@ -344,6 +350,10 @@ export default function Certificates() {
   const [schedules, setSchedules] = useState<Schedule[]>([])
   const [schedule, setSchedule] = useState('')
   const [search, setSearch] = useState('')
+  const [center, setCenter] = useState('')
+  const [course, setCourse] = useState('')
+  const [eligibleOnly, setEligibleOnly] = useState(false)
+  const [filters, setFilters] = useState<Filters>({ centers: [], courses: [], byCenter: [] })
   const [certs, setCerts] = useState<Cert[]>([])
   const [skip, setSkip] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -366,15 +376,28 @@ export default function Certificates() {
     api<Schedule[]>('/certificates/schedules').then(setSchedules).catch((e) => setError(errMsg(e)))
   }, [])
 
+  // Centers and courses that have marks in the chosen schedule
+  useEffect(() => {
+    if (!schedule) return
+    setCenter('')
+    setCourse('')
+    api<Filters>(`/certificates/filters?${new URLSearchParams({ schedule })}`).then(setFilters).catch((e) => setError(errMsg(e)))
+  }, [schedule])
+
+  // Once a center is chosen, only its own courses are offered
+  const courseOptions = center ? filters.courses.filter((c) => filters.byCenter.some((b) => b.center === center && b.course === c._id)) : filters.courses
+
   const load = useCallback(() => {
     if (!schedule) return
     setError('')
-    api<Cert[]>(`/certificates?${new URLSearchParams({ schedule, search })}`)
+    api<Cert[]>(`/certificates?${new URLSearchParams({ schedule, search, center, course })}`)
       .then((c) => { setCerts(c); setSkip([]) })
       .catch((e) => setError(errMsg(e)))
-  }, [schedule, search])
+  }, [schedule, search, center, course])
   useEffect(load, [load])
 
+  const eligible = (c: Cert) => !c.result.incomplete && c.result.qualified && c.part === c.course.parts && (c.course.parts === 1 || !!c.final)
+  const shown = eligibleOnly ? certs.filter(eligible) : certs
   const toggle = (id: string) => setSkip((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
 
   return (
@@ -383,6 +406,31 @@ export default function Certificates() {
       controls={
         <>
           <ScheduleSelect schedules={schedules} value={schedule} onChange={setSchedule} />
+          <label>
+            Center (franchise){' '}
+            <select value={center} onChange={(e) => { setCenter(e.target.value); setCourse('') }}>
+              <option value="">All centers</option>
+              {filters.centers.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.code} - {c.name} ({c.students})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Course{' '}
+            <select value={course} onChange={(e) => setCourse(e.target.value)}>
+              <option value="">All courses</option>
+              {courseOptions.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input type="checkbox" checked={eligibleOnly} onChange={(e) => setEligibleOnly(e.target.checked)} /> Only students who get a certificate
+          </label>
           <input placeholder="Search by name, enrollment or roll no." aria-label="Search certificates" value={search} onChange={(e) => setSearch(e.target.value)} />
           <fieldset className="print-mode">
             <legend>Print on</legend>
@@ -411,13 +459,13 @@ export default function Certificates() {
           </fieldset>
         </>
       }
-      included={certs.length - skip.length}
-      total={certs.length}
+      included={shown.filter((c) => !skip.includes(c._id)).length}
+      total={shown.length}
       error={error}
       empty={schedules.length === 0 ? 'No results have been published yet. Publish a result first.' : 'No marks entered for this schedule.'}
     >
       <style>{`@page certificate { size: ${settings.paper === 'a4' ? 'A4 portrait' : '8.5in 11in'}; margin: 0 } .sheet { ${settings.paper === 'a4' ? '' : 'width: 215.9mm; height: 279.4mm;'} }`}</style>
-      {certs.map((c) => {
+      {shown.map((c) => {
         const label = `${c.student.name} (${c.rollNo})`
         const finalPart = c.part === c.course.parts
         const tplFor = (kind: 'certificate' | 'statement') => (settings.mode === 'template' ? pickTemplate(templates, kind, c.schedule.session, c.course._id, c.course.durationYears) : undefined)
