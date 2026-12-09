@@ -8,7 +8,7 @@ const { loadPartOne } = require("../lib/partOne");
 const { expectedMap, expectedFor } = require("../lib/subjects");
 const Student = require("../models/Student");
 const Center = require("../models/Center");
-const Course = require("../models/Course");
+const { Course } = require("../models/Course");
 const mongoose = require("mongoose");
 
 const router = express.Router();
