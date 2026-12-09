@@ -9,7 +9,7 @@ import ScheduleSelect from '../components/ScheduleSelect.tsx'
 import { INSTITUTE_NAME } from '../constants.ts'
 import { errMsg } from '../format.ts'
 import type { Schedule } from '../format.ts'
-import { divisionText, durationWords, pct } from '../result.ts'
+import { durationWords } from '../result.ts'
 import type { Final, PartOne, ResultSummary } from '../result.ts'
 
 interface SubjectMark {
@@ -24,7 +24,7 @@ interface Cert {
   rollNo?: string
   part: number
   subjectMarks: SubjectMark[]
-  student: { enrollNo: string; name: string; fatherName?: string; image?: string }
+  student: { enrollNo: string; name: string; fatherName?: string; image?: string; center?: { code?: string; name?: string } }
   course: { _id: string; name: string; parts: number; durationYears?: number; courseType?: { name: string } }
   schedule: { examTerm: string; year: number; session?: string }
   result: ResultSummary
@@ -209,97 +209,137 @@ export function CertificateSheet({ c, mode, dx, dy, template }: { c: Cert; mode:
   )
 }
 
-export function StatementSheet({ c, mode, dx, dy, template }: { c: Cert; mode: Mode; dx: number; dy: number; template?: PrintTemplate }) {
-  const rows = (type: SubjectMark['type']) => c.subjectMarks.filter((s) => s.type === type)
-  const group = (type: SubjectMark['type'], b: ResultSummary['theory']) => (
-    <>
-      <tr className="stmt-section">
-        <td colSpan={4}>{type}</td>
-      </tr>
-      {rows(type).map((s, i) => (
-        <tr key={type + i}>
-          <td>{s.code}</td>
-          <td>{s.subject}</td>
-          <td>{s.maxMarks}</td>
-          <td>{s.marks}</td>
-        </tr>
-      ))}
-      <tr className="stmt-sub">
-        <td colSpan={2}>{type} total</td>
-        <td>{b.max}</td>
-        <td>{b.obtained}</td>
-      </tr>
-    </>
-  )
-  const body = (
-    <>
-        <dl className="stmt-who">
-        <dt>Name</dt>
-        <dd>{c.student.name}</dd>
-        <dt>Father's name</dt>
-        <dd>{c.student.fatherName}</dd>
-        {c.course.parts > 1 && (
-          <>
-            <dt>Part</dt>
-            <dd>
-              {c.part} of {c.course.parts}
-            </dd>
-          </>
+const WORD: Record<string, string> = { I: 'First', II: 'Second', III: 'Third' }
+const ROMAN_NO = ['', 'I', 'II', 'III', 'IV']
+const ORD = ['', 'Ist', 'IInd', 'IIIrd', 'IVth']
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+// Mark statement in the printed layout: Theory and Practical side by side, with the earlier part and a grand total for two-part courses
+function MarksGrid({ c }: { c: Cert }) {
+  const theory = c.subjectMarks.filter((s) => s.type === 'Theory')
+  const practical = c.subjectMarks.filter((s) => s.type === 'Practical')
+  const n = Math.max(theory.length, practical.length)
+  const last = c.course.parts > 1 && c.part > 1
+  const total = last && c.final ? c.final : c.result.total
+  const division = c.result.incomplete ? null : total.division
+  const resultText = c.result.incomplete ? 'Incomplete (some papers have no marks)' : !c.result.qualified || division === 'Fail' || !division ? 'Not qualified' : `Pass with ${WORD[division] ?? division} Division`
+  const center = c.student.center?.name
+  const perPart = c.course.durationYears && c.course.parts > 1 ? c.course.durationYears / c.course.parts : undefined
+  const side = (list: SubjectMark[], i: number, b: ResultSummary['theory']) => {
+    const s = list[i]
+    return (
+      <>
+        <td className="c">{s?.code}</td>
+        <td>{s?.subject}</td>
+        <td className="c">{s?.maxMarks}</td>
+        <td className="c">{s?.marks}</td>
+        {i === 0 && (
+          <td className="c mg-div" rowSpan={n}>
+            {list.length > 0 && b.division ? (b.division === 'Fail' ? 'Fail' : WORD[b.division] ?? b.division) : ''}
+          </td>
         )}
-      </dl>
-      <table className="stmt-table">
+      </>
+    )
+  }
+  return (
+    <div className="mg">
+      <div className="mg-who">
+        <span>
+          <b>NAME:</b> <u>{c.student.name}</u>
+        </span>
+        <span>
+          <b>D/o, S/o:</b> <u>{c.student.fatherName}</u>
+        </span>
+      </div>
+      <div className="mg-who">
+        <span>
+          <b>STUDY CENTRE:</b> <u>{center}</u>
+        </span>
+      </div>
+      <table className="mg-table">
         <thead>
           <tr>
-            <th>Paper</th>
-            <th>Subject</th>
-            <th>Max. marks</th>
-            <th>Marks obtained</th>
+            <th colSpan={5}>Theory</th>
+            <th colSpan={5}>Practical</th>
+          </tr>
+          <tr>
+            <th rowSpan={2}>Paper</th>
+            <th rowSpan={2}>Subject</th>
+            <th colSpan={2}>Marks</th>
+            <th rowSpan={2}>Division</th>
+            <th rowSpan={2}>Paper</th>
+            <th rowSpan={2}>Subject</th>
+            <th colSpan={2}>Marks</th>
+            <th rowSpan={2}>Division</th>
+          </tr>
+          <tr>
+            <th>Max.</th>
+            <th>Obt.</th>
+            <th>Max.</th>
+            <th>Obt.</th>
           </tr>
         </thead>
         <tbody>
-          {rows('Theory').length > 0 && group('Theory', c.result.theory)}
-          {rows('Practical').length > 0 && group('Practical', c.result.practical)}
-          <tr className="stmt-total">
-            <td colSpan={2}>Grand total</td>
-            <td>{c.result.total.max}</td>
-            <td>{c.result.total.obtained}</td>
+          {Array.from({ length: n }, (_, i) => (
+            <tr key={i}>
+              {side(theory, i, c.result.theory)}
+              {side(practical, i, c.result.practical)}
+            </tr>
+          ))}
+          <tr className="mg-total">
+            <td colSpan={2}>Total</td>
+            <td className="c">{c.result.theory.max || ''}</td>
+            <td className="c">{c.result.theory.max ? c.result.theory.obtained : ''}</td>
+            <td />
+            <td colSpan={2}>Total</td>
+            <td className="c">{c.result.practical.max || ''}</td>
+            <td className="c">{c.result.practical.max ? c.result.practical.obtained : ''}</td>
+            <td />
           </tr>
         </tbody>
       </table>
-      <dl className="stmt-result">
-        <dt>Percentage</dt>
-        <dd>{pct(c.result.total.percent)}</dd>
-        <dt>Theory</dt>
-        <dd>
-          {pct(c.result.theory.percent)}, {divisionText(c.result.theory.division)}
-        </dd>
-        <dt>Practical</dt>
-        <dd>
-          {pct(c.result.practical.percent)}, {divisionText(c.result.practical.division)}
-        </dd>
-        <dt>Result</dt>
-        <dd>
-          <b>{c.result.qualified ? divisionText(c.result.total.division) : 'Not qualified'}</b>
-        </dd>
-        {c.partOne && (
-          <>
-            <dt>Part 1</dt>
-            <dd>
-              {c.partOne.obtained} of {c.partOne.total}
-            </dd>
-          </>
-        )}
-        {c.final && (
-          <>
-            <dt>All parts together</dt>
-            <dd>
-              {c.final.obtained} of {c.final.max} ({pct(c.final.percent)}), {divisionText(c.final.division)}
-            </dd>
-          </>
-        )}
-      </dl>
-    </>
+      <table className="mg-foot">
+        <tbody>
+          <tr>
+            <td rowSpan={3} className="mg-prev">
+              {last && (
+                <>
+                  <b>Previous Details:</b>
+                  <div>
+                    Part {ROMAN_NO[c.part - 1]}
+                    {perPart ? ` / ${cap(durationWords(perPart))} Diploma` : ''}
+                  </div>
+                  <b>{INSTITUTE_NAME}</b>
+                </>
+              )}
+            </td>
+            <td className="r">{last ? `Total Marks in Part-${ORD[c.part]}` : 'Total Marks'}</td>
+            <td className="c">{c.result.total.max}</td>
+            <td className="c">{c.result.total.obtained}</td>
+          </tr>
+          <tr>
+            <td className="r">{last && c.partOne ? `Total Marks in Part-${ORD[c.part - 1]}` : ''}</td>
+            <td className="c">{last && c.partOne ? c.partOne.total : ''}</td>
+            <td className="c">{last && c.partOne ? c.partOne.obtained : ''}</td>
+          </tr>
+          <tr>
+            <td className="r">
+              <b>Grand Total</b>
+            </td>
+            <td className="c">{last && c.final ? c.final.max : c.result.total.max}</td>
+            <td className="c">{last && c.final ? c.final.obtained : c.result.total.obtained}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="mg-result">
+        <b>Result:</b> {resultText}
+      </div>
+    </div>
   )
+}
+
+export function StatementSheet({ c, mode, dx, dy, template }: { c: Cert; mode: Mode; dx: number; dy: number; template?: PrintTemplate }) {
+  const body = <MarksGrid c={c} />
   if (template) {
     return (
       <section className="sheet template" style={{ backgroundImage: `url(${template.image})` }}>

@@ -73,7 +73,7 @@ router.get("/", async (req, res) => {
   // A whole center can be a few hundred students, so a center or course choice lifts the cap
   const limit = center || course ? 1000 : 200;
   const rows = await Mark.find(filter).sort({ course: 1, rollNo: 1 }).limit(limit)
-    .populate("student", "enrollNo name fatherName gender image center")
+    .populate({ path: "student", select: "enrollNo name fatherName gender image center", populate: { path: "center", select: "code name" } })
     .populate({ path: "course", select: "name parts durationYears courseType", populate: { path: "courseType", select: "name" } })
     .populate("schedule", "examId examTerm year session");
   const earlier = await loadPartOne(rows.filter((m) => m.part > 1).map((m) => m.student._id));

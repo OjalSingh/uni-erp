@@ -493,3 +493,20 @@ a { color: var(--accent); }
   .lp-head .lp-cta { margin-left: auto; }
   .lp-sec { padding: 56px 0; }
 }
+
+/* Mark statement: Theory and Practical side by side */
+.mg { font-family: var(--sans); font-size: 10px; color: #000; }
+.mg-who { display: flex; justify-content: space-between; gap: 8px; margin: 0 2mm 0.8mm; }
+.mg-who u { text-decoration: none; border-bottom: 1px solid #333; padding: 0 3px; font-weight: 600; }
+.mg-table, .mg-foot { width: calc(100% - 4mm); margin: 0.8mm 2mm; border-collapse: collapse; }
+.mg-table th, .mg-table td, .mg-foot td { border: 1px solid #333; padding: 0.2mm 1.2mm; background: transparent; line-height: 1.25; }
+.mg-table th { font-weight: 700; text-align: center; font-size: 9px; }
+.mg-table thead tr:first-child th { font-size: 10px; }
+.mg-table td.c, .mg-foot td.c { text-align: center; }
+.mg-foot td.r { text-align: right; }
+.mg-table td:nth-child(2), .mg-table td:nth-child(7) { text-align: left; }
+.mg-div { font-weight: 700; vertical-align: middle; }
+.mg-total td { font-weight: 700; text-align: right; }
+.mg-total td:nth-child(n + 2) { text-align: center; }
+.mg-prev { width: 50%; vertical-align: top; font-size: 9px; }
+.mg-result { margin: 1mm 2mm; font-size: 10.5px; }
