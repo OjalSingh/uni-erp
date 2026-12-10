@@ -58,6 +58,8 @@ const POS = {
   photo: { x: 0.811, y: 0.055, w: 0.141, h: 0.134 },
   marks: { x: 0.05, y: 0.475, w: 0.9, h: 0.41 },
 }
+const divWord = (d?: string | null) => (d === 'I' ? 'First' : d === 'II' ? 'Second' : d === 'III' ? 'Third' : d ?? '')
+
 type Spot = { x: number; y: number; w?: number; h?: number }
 function At({ p, children, className = '' }: { p: Spot; children: ReactNode; className?: string }) {
   return (
@@ -136,11 +138,11 @@ export function CertificateSheet({ c, mode, dx, dy, template }: { c: Cert; mode:
           <At p={one ? POS.fatherOne : POS.father} className="tpl-line">{c.student.fatherName}</At>
           {one ? (
             <>
-              <At p={POS.divisionTheory} className="tpl-div">{c.result.theory.division}</At>
-              <At p={POS.divisionPractical} className="tpl-div">{c.result.practical.division}</At>
+              <At p={POS.divisionTheory} className="tpl-div">{divWord(c.result.theory.division)}</At>
+              <At p={POS.divisionPractical} className="tpl-div">{divWord(c.result.practical.division)}</At>
             </>
           ) : (
-            <At p={POS.division} className="tpl-div">{c.final?.division}</At>
+            <At p={POS.division} className="tpl-div">{divWord(c.final?.division)}</At>
           )}
           <At p={POS.date}>{today()}</At>
         </div>
@@ -169,15 +171,15 @@ export function CertificateSheet({ c, mode, dx, dy, template }: { c: Cert; mode:
           {multi ? (
             <>
               <span className="pre">She/He was placed in </span>
-              <u>{c.final?.division}</u>
+              <u>{divWord(c.final?.division)}</u>
               <span className="pre"> Division in the Final Examination (all parts together).</span>
             </>
           ) : (
             <>
               <span className="pre">She/He was placed in </span>
-              <u>{c.result.theory.division}</u>
+              <u>{divWord(c.result.theory.division)}</u>
               <span className="pre"> Division in Theory Paper and </span>
-              <u>{c.result.practical.division}</u>
+              <u>{divWord(c.result.practical.division)}</u>
               <span className="pre"> Division in Practicals.</span>
             </>
           )}

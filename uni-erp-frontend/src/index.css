@@ -377,7 +377,7 @@ a { color: var(--accent); }
 .tpl-layer { position: absolute; inset: 0; }
 .tpl-at { position: absolute; transform: translateY(-50%); font-family: var(--sans); font-weight: 700; font-size: 3.7mm; color: #111; white-space: nowrap; overflow: hidden; }
 .tpl-line { font-family: var(--serif); font-size: 4.6mm; text-transform: uppercase; letter-spacing: 0.02em; }
-.tpl-div { font-size: 4.4mm; min-width: 12mm; text-align: center; }
+.tpl-div { font-size: 4.4mm; min-width: 12mm; text-align: center; font-weight: 700; }
 .tpl-photo { position: absolute; padding: 0.8mm; }
 .tpl-photo img { width: 100%; height: 100%; object-fit: cover; }
 .tpl-marks { position: absolute; overflow: hidden; }
