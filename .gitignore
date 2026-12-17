@@ -1,0 +1,5 @@
+
+# Windows server deployment: downloaded tools, Caddy certificates, logs
+deploy/windows/bin/
+deploy/windows/caddy/
+logs/

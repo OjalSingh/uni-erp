@@ -60,6 +60,10 @@ Run `npm run seed` after pulling to create the six levels and one test login for
   while a published result is inside its dates. Lookups are rate limited per address. Roll numbers are guessable, so set
   `RESULT_REQUIRE_DOB=true` in `uni-erp-backend/.env` to also ask for the date of birth (dd/mm/yyyy).
 
+## Hosting on a Windows server
+
+See [deploy/windows/README.md](deploy/windows/README.md): one script installs everything and runs the site with HTTPS.
+
 ## Importing the old database (MySQL dump)
 
 ```
