@@ -44,47 +44,71 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) { Fail "Run PowerShell as Administrator (right-click PowerShell > Run as administrator)." }
 
 Step "1/9 Installing Node.js, MongoDB, NSSM and Caddy (skipped if already installed)"
-$packages = @(
-  @{ Cmd = "node";  Id = "OpenJS.NodeJS.LTS" },
-  @{ Cmd = "nssm";  Id = "NSSM.NSSM" },
-  @{ Cmd = "caddy"; Id = "CaddyServer.Caddy" }
-)
-$haveWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
-foreach ($p in $packages) {
-  if (Get-Command $p.Cmd -ErrorAction SilentlyContinue) { Write-Host "  $($p.Cmd): already installed"; continue }
-  if (-not $haveWinget) { Fail "$($p.Cmd) is not installed and winget is not available. Install it by hand (see deploy\windows\README.md), then run this again." }
-  Write-Host "  installing $($p.Id)..."
-  winget install --id $p.Id -e --silent --accept-package-agreements --accept-source-agreements --scope machine
-  if ($LASTEXITCODE -ne 0) { winget install --id $p.Id -e --silent --accept-package-agreements --accept-source-agreements }
-  RefreshPath
+# Windows Server has no winget, so everything is downloaded straight from the official sites
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = "SilentlyContinue"   # the progress bar makes downloads in Windows PowerShell very slow
+New-Item -ItemType Directory -Force $Tools, $Logs | Out-Null
+$Temp = Join-Path $env:TEMP "uni-erp-setup"
+New-Item -ItemType Directory -Force $Temp | Out-Null
+function Download($url, $file) {
+  Write-Host "  downloading $url"
+  try { Invoke-WebRequest $url -OutFile $file -UseBasicParsing } catch { Fail "Could not download $url ($($_.Exception.Message)). Check the server's internet connection." }
 }
-if (-not (Get-Service MongoDB -ErrorAction SilentlyContinue)) {
-  if (-not $haveWinget) { Fail "MongoDB is not installed. Install MongoDB Community Server (.msi, 'Install as a Service'), then run this again." }
-  Write-Host "  installing MongoDB.Server..."
-  winget install --id MongoDB.Server -e --silent --accept-package-agreements --accept-source-agreements
+function InstallMsi($file, [string]$extra = "") {
+  $p = Start-Process msiexec.exe -ArgumentList "/i `"$file`" /qn /norestart $extra" -Wait -PassThru
+  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Fail "Installing $file failed (msiexec exit code $($p.ExitCode))" }
 }
-$mongodump = Get-ChildItem "C:\Program Files\MongoDB\Tools" -Recurse -Filter mongodump.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $mongodump -and $haveWinget) {
-  Write-Host "  installing MongoDB.DatabaseTools (for backups)..."
-  winget install --id MongoDB.DatabaseTools -e --silent --accept-package-agreements --accept-source-agreements
-  $mongodump = Get-ChildItem "C:\Program Files\MongoDB\Tools" -Recurse -Filter mongodump.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-}
-RefreshPath
 
-$node = ExePath "node"; $nssmSrc = ExePath "nssm"; $caddySrc = ExePath "caddy"
+# Node.js (latest LTS)
+RefreshPath
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  $lts = (Invoke-RestMethod "https://nodejs.org/dist/index.json" -UseBasicParsing) | Where-Object { $_.lts } | Select-Object -First 1
+  $msi = Join-Path $Temp "node.msi"
+  Download "https://nodejs.org/dist/$($lts.version)/node-$($lts.version)-x64.msi" $msi
+  InstallMsi $msi
+  RefreshPath
+} else { Write-Host "  node: already installed" }
+
+# MongoDB server, installed as the Windows service "MongoDB" (the .msi updates itself within the 8.0 series)
+if (-not (Get-Service MongoDB -ErrorAction SilentlyContinue)) {
+  $msi = Join-Path $Temp "mongodb.msi"
+  Download "https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.0.8-signed.msi" $msi
+  InstallMsi $msi 'ADDLOCAL="ServerService" SHOULD_INSTALL_COMPASS="0"'
+} else { Write-Host "  MongoDB: already installed" }
+
+# mongodump, for the nightly backup
+$mongodump = Get-ChildItem "C:\Program Files\MongoDB\Tools", $Tools -Recurse -Filter mongodump.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $mongodump) {
+  $zip = Join-Path $Temp "dbtools.zip"
+  try {
+    Invoke-WebRequest "https://fastdl.mongodb.org/tools/db/mongodb-database-tools-windows-x86_64-100.10.0.zip" -OutFile $zip -UseBasicParsing
+    Expand-Archive $zip (Join-Path $Temp "dbtools") -Force
+    Get-ChildItem (Join-Path $Temp "dbtools") -Recurse -Include mongodump.exe, mongorestore.exe | Copy-Item -Destination $Tools -Force
+    $mongodump = Get-Item (Join-Path $Tools "mongodump.exe")
+  } catch { Write-Host "  could not get mongodump; backups will be skipped" -ForegroundColor Yellow }
+}
+
+# NSSM (runs the app and Caddy as services)
+$nssm = Join-Path $Tools "nssm.exe"
+if (-not (Test-Path $nssm)) {
+  $zip = Join-Path $Temp "nssm.zip"
+  Download "https://nssm.cc/release/nssm-2.24.zip" $zip
+  Expand-Archive $zip (Join-Path $Temp "nssm") -Force
+  Copy-Item (Join-Path $Temp "nssm\nssm-2.24\win64\nssm.exe") $nssm
+}
+
+# Caddy (web server with automatic HTTPS)
+$caddy = Join-Path $Tools "caddy.exe"
+if (-not (Test-Path $caddy)) { Download "https://caddyserver.com/api/download?os=windows&arch=amd64" $caddy }
+
+$node = ExePath "node"
+if (-not $node -and (Test-Path "C:\Program Files\nodejs\node.exe")) { $node = "C:\Program Files\nodejs\node.exe" }
 if (-not $node) { Fail "Node.js was not found after installing. Close PowerShell, open it again as Administrator and rerun." }
-if (-not $nssmSrc) { Fail "NSSM was not found after installing. Close PowerShell, open it again as Administrator and rerun." }
-if (-not $caddySrc) { Fail "Caddy was not found after installing. Close PowerShell, open it again as Administrator and rerun." }
 $mongo = Get-Service MongoDB -ErrorAction SilentlyContinue
-if (-not $mongo) { Fail "The MongoDB service was not found. Install MongoDB Community Server with 'Install MongoD as a Service' ticked." }
+if (-not $mongo) { Fail "The MongoDB service was not found after installing. See $Temp and deploy\windows\README.md." }
 if ($mongo.Status -ne "Running") { Start-Service MongoDB }
 Set-Service MongoDB -StartupType Automatic
-Write-Host "  node $(& $node --version), MongoDB service running"
-
-New-Item -ItemType Directory -Force $Tools, $Logs | Out-Null
-$nssm = Join-Path $Tools "nssm.exe"; $caddy = Join-Path $Tools "caddy.exe"
-if (-not (Test-Path $nssm)) { Copy-Item $nssmSrc $nssm }
-if (-not (Test-Path $caddy)) { Copy-Item $caddySrc $caddy }
+Write-Host "  node $(& $node --version), MongoDB service running, NSSM and Caddy ready"
 
 Step "2/9 Installing packages and building the website"
 $npm = Join-Path (Split-Path $node) "npm.cmd"

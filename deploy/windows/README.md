@@ -6,7 +6,8 @@ firewall and schedules nightly backups. It is safe to run again.
 
 ## What you need
 
-- A Windows server (Windows Server 2019/2022/2025 or Windows 10/11) where you can sign in as Administrator.
+- A Windows server (Windows Server 2022/2025 or Windows 11, which MongoDB 8.0 supports) where you can sign in as
+  Administrator. The setup downloads Node.js, MongoDB, NSSM and Caddy itself, so the server needs internet access.
 - A domain or subdomain for the site, such as `erp.yourdomain.com`. In your domain's DNS settings, add an **A record**
   that points to the server's public IP. You can start without a domain and add it later.
 - Ports **80 and 443** open to the internet. If the server is with a cloud provider (Azure, AWS, a VPS host), also open
@@ -14,13 +15,16 @@ firewall and schedules nightly backups. It is safe to run again.
 
 ## 1. Install Git and download the code
 
-Open **PowerShell as Administrator** (right-click PowerShell, then *Run as administrator*):
+Open **PowerShell as Administrator** (right-click PowerShell, then *Run as administrator*) and install Git with this
+(it downloads the latest Git for Windows from GitHub; Windows Server has no `winget`):
 
 ```powershell
-winget install --id Git.Git -e
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $ProgressPreference = 'SilentlyContinue'
+$git = (Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest).assets | Where-Object name -like 'Git-*-64-bit.exe'
+Invoke-WebRequest $git.browser_download_url -OutFile "$env:TEMP\git-setup.exe" -UseBasicParsing
+Start-Process "$env:TEMP\git-setup.exe" '/VERYSILENT /NORESTART' -Wait
 ```
 
-If `winget` is not found, download Git from https://git-scm.com/download/win and install it with the default options.
 **Close PowerShell and open it again as Administrator**, then run:
 
 ```powershell
@@ -46,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File C:\apps\uni-erp\deploy\windows\setup.ps
 To bring over the old MySQL data at the same time, add `-ImportSql C:\path\to\dump.sql`. This works only on the first
 run, while the database is still empty.
 
-If the script stops after installing Node.js, close PowerShell, open it again as Administrator and run the same command
+If the script stops saying Node.js was not found, close PowerShell, open it again as Administrator and run the same command
 again. Windows sometimes needs a fresh window to see newly installed programs.
 
 ## 3. Secure it straight away
