@@ -75,8 +75,11 @@ npm run import-sql -- path/to/dump.sql --apply # imports into the database in MO
   `import-output/new-passwords.csv` (git-ignored). Hand them out, then delete the file.
 - `import-output/needs-attention.csv` lists students that would not pass today's entry rules (for example a mobile number
   that is not 10 digits). They are imported as they are so nothing is lost; fix them as you go.
-- `import-output/duplicate-enrollments.csv` lists enrollment numbers that two students shared. The second student of each pair
-  is given the next free number in the normal format (the old number is kept on the student as `legacyEnrollNo`).
+- Enrollment numbers are imported exactly as they are and are never changed. `import-output/duplicate-enrollments.csv` lists
+  numbers that two students shared in the old data; both students keep the number (when adding an exam form for one of
+  them, the app asks which student is meant).
+- If the database was imported with an older version that renumbered those students, run `npm run restore-enroll-nos`
+  (dry run) and then `npm run restore-enroll-nos -- --apply` to give them back their original numbers.
 - Never commit the `.sql` file or `import-output/`; both contain personal data (they are git-ignored).
 - `npm run import-selftest -- path/to/dump.sql` checks the whole import against an in-memory fake database.
 

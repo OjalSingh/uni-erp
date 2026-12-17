@@ -7,7 +7,7 @@ const qualificationSchema = new mongoose.Schema(
 
 const studentSchema = new mongoose.Schema(
   {
-    enrollNo: { type: String, required: true, unique: true },
+    enrollNo: { type: String, required: true }, // never changed by the app once given
     center: { type: mongoose.Schema.Types.ObjectId, ref: "Center", required: true },
     session: { type: String, required: true, match: /^\d{4}-\d{2}$/ }, // e.g. 2025-26
     examTerm: { type: String, enum: ["May-June", "Nov-Dec"], required: true },
@@ -47,7 +47,9 @@ const studentSchema = new mongoose.Schema(
     pinCode: { type: String, trim: true, match: [/^\d{6}$/, "Pin code must be 6 digits"] },
     image: String, // stored file path/URL
     legacyImage: String, // photo file name from the old system; the file itself must be copied separately
-    legacyEnrollNo: String, // the old number, kept when two students shared it and this one was given a new number
+    // Set only on imported students whose enrollment number another student in the old system already had
+    // (their old id). The number itself is kept exactly as it was; this field just lets both records exist.
+    sharedEnrollNo: Number,
     qualifications: { type: [qualificationSchema], default: [] }, // up to 6 rows in the original form
     status: { type: String, enum: ["Active", "Inactive"], default: "Active" },
   },
@@ -55,5 +57,7 @@ const studentSchema = new mongoose.Schema(
 );
 
 studentSchema.index({ session: 1, center: 1 });
+// Enrollment numbers stay unique for every student, except imported ones that already shared a number in the old system
+studentSchema.index({ enrollNo: 1, sharedEnrollNo: 1 }, { unique: true });
 
 module.exports = mongoose.model("Student", studentSchema);

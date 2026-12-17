@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api } from '../api.ts'
+import { api, ApiError } from '../api.ts'
 import { useAuth } from '../auth.tsx'
 import Pager from '../components/Pager.tsx'
 import ScheduleSelect from '../components/ScheduleSelect.tsx'
@@ -20,6 +20,14 @@ interface ExamForm {
   course: { name: string; code?: string }
 }
 
+interface Candidate {
+  _id: string
+  name: string
+  fatherName?: string
+  center?: string
+  course?: string
+}
+
 export default function ExamForms() {
   const { can } = useAuth()
   const { sessions } = useSessions()
@@ -36,6 +44,8 @@ export default function ExamForms() {
   const [newSched, setNewSched] = useState({ examTerm: 'May-June', year: String(new Date().getFullYear()), session: '', formStart: '', formEnd: '' })
   const [showSched, setShowSched] = useState(false)
   const [error, setError] = useState('')
+  // Students who share the typed enrollment number (only some imported records do)
+  const [candidates, setCandidates] = useState<Candidate[]>([])
 
   const loadSchedules = useCallback(() => {
     api<Schedule[]>('/exams/schedules').then(setSchedules).catch((e) => setError(errMsg(e)))
@@ -49,16 +59,26 @@ export default function ExamForms() {
   }, [schedule, search, page])
   useEffect(load, [load])
 
-  const addForm = async (e: FormEvent) => {
-    e.preventDefault()
+  const submitForm = async (student?: string) => {
     setError('')
     try {
-      await api('/exams/forms', { method: 'POST', body: { schedule, ...add, part: Number(add.part) } })
+      await api('/exams/forms', { method: 'POST', body: { schedule, ...add, part: Number(add.part), ...(student ? { student } : {}) } })
       setAdd((a) => ({ ...a, enrollNo: '' }))
+      setCandidates([])
       load()
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && Array.isArray(err.data.candidates)) {
+        setCandidates(err.data.candidates as Candidate[])
+        return
+      }
+      setCandidates([])
       setError(errMsg(err))
     }
+  }
+
+  const addForm = (e: FormEvent) => {
+    e.preventDefault()
+    submitForm()
   }
 
   const createSchedule = async (e: FormEvent) => {
@@ -154,7 +174,7 @@ export default function ExamForms() {
         </div>
         {canCreate && (
         <form className="toolbar" onSubmit={addForm}>
-          <input required placeholder="Student enrollment no." aria-label="Enrollment number" value={add.enrollNo} onChange={(e) => setAdd((a) => ({ ...a, enrollNo: e.target.value }))} />
+          <input required placeholder="Student enrollment no." aria-label="Enrollment number" value={add.enrollNo} onChange={(e) => { setAdd((a) => ({ ...a, enrollNo: e.target.value })); setCandidates([]) }} />
           <label>
             Part <input type="number" min={1} max={6} style={{ width: 64 }} value={add.part} onChange={(e) => setAdd((a) => ({ ...a, part: e.target.value }))} />
           </label>
@@ -169,6 +189,16 @@ export default function ExamForms() {
             Add exam form
           </button>
         </form>
+        )}
+        {candidates.length > 0 && (
+          <div className="toolbar">
+            <span>More than one student has enrollment no. {add.enrollNo}. Choose one:</span>
+            {candidates.map((c) => (
+              <button key={c._id} type="button" className="btn-quiet" onClick={() => submitForm(c._id)}>
+                {c.name}{c.fatherName ? ` (father: ${c.fatherName})` : ''}{c.center ? `, center ${c.center}` : ''}{c.course ? `, ${c.course}` : ''}
+              </button>
+            ))}
+          </div>
         )}
         {error && <p className="err pad">{error}</p>}
         <div className="toolbar">
