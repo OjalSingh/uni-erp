@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const ExamSchedule = require("../models/ExamSchedule");
 const ExamForm = require("../models/ExamForm");
 const Mark = require("../models/Mark");
@@ -79,7 +80,7 @@ router.get("/forms", requirePermission("exams:view"), async (req, res) => {
 });
 
 router.post("/forms", requirePermission("exams:create"), (req, res) => {
-  const { schedule: scheduleId, enrollNo, part = 1, medium = "Hindi" } = req.body || {};
+  const { schedule: scheduleId, enrollNo, student: studentId, part = 1, medium = "Hindi" } = req.body || {};
   return guarded(res, async () => {
     const schedule = await ExamSchedule.findById(scheduleId);
     if (!schedule) return res.status(400).json({ message: "Choose an exam schedule" });
@@ -92,8 +93,21 @@ router.post("/forms", requirePermission("exams:create"), (req, res) => {
       return res.status(400).json({ message: "Exam form filling is closed for this schedule" });
     }
 
-    const student = await Student.findOne({ enrollNo: String(enrollNo || "").trim(), status: "Active", ...centerScope(req) }).populate("course");
-    if (!student) return res.status(404).json({ message: "No active student with that enrollment number" });
+    // A few imported students share an enrollment number; the caller then picks one by id
+    const filter = { enrollNo: String(enrollNo || "").trim(), status: "Active", ...centerScope(req) };
+    if (studentId) {
+      if (!mongoose.isValidObjectId(studentId)) return res.status(400).json({ message: "Invalid student" });
+      filter._id = studentId;
+    }
+    const matches = await Student.find(filter).limit(10).populate("course").populate("center", "code");
+    if (!matches.length) return res.status(404).json({ message: "No active student with that enrollment number" });
+    if (matches.length > 1) {
+      return res.status(409).json({
+        message: "More than one student has this enrollment number. Choose the student.",
+        candidates: matches.map((m) => ({ _id: m._id, name: m.name, fatherName: m.fatherName, center: m.center?.code, course: m.course?.name })),
+      });
+    }
+    const student = matches[0];
     const partNo = Number(part);
     if (!Number.isInteger(partNo) || partNo < 1 || partNo > (student.course.parts || 1)) {
       return res.status(400).json({ message: `Part must be between 1 and ${student.course.parts || 1} for this course` });
@@ -102,7 +116,7 @@ router.post("/forms", requirePermission("exams:create"), (req, res) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const rollNo = await nextRollNo(student.course, schedule);
-        const form = await ExamForm.create({ schedule: schedule._id, student: student._id, center: student.center, course: student.course._id, part: partNo, medium, rollNo });
+        const form = await ExamForm.create({ schedule: schedule._id, student: student._id, center: student.center._id, course: student.course._id, part: partNo, medium, rollNo });
         return res.status(201).json(form);
       } catch (e) {
         // roll-number collision from a concurrent insert: retry; the (schedule, student, part) duplicate is reported by guarded()

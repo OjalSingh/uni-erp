@@ -6,9 +6,11 @@ export const setToken = (t: string | null) =>
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  data: Record<string, unknown>
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -23,6 +25,6 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     body: options.body ? JSON.stringify(options.body) : undefined,
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(data.message ?? 'Request failed', res.status)
+  if (!res.ok) throw new ApiError(data.message ?? 'Request failed', res.status, data)
   return data as T
 }

@@ -6,9 +6,11 @@ const { writeAll } = require("./write");
 
 const NAMES = { state: "states", city: "cities", financialYear: "financialyears", courseType: "coursetypes", course: "courses", subject: "subjects", center: "centers", user: "users", student: "students", examSchedule: "examschedules", examForm: "examforms", mark: "marks", partOneMark: "partonemarks", resultPublish: "resultpublishes", supplier: "suppliers", item: "items", stockEntry: "stockentries", invoice: "invoices", role: "roles" };
 // Mirrors the unique indexes declared in the models
+// Fields that may be missing from an indexed document (MongoDB indexes them as null)
+const NULLABLE = { students: ["sharedEnrollNo"] };
 const UNIQUE = {
   states: [["name"]], cities: [["state", "name"]], financialyears: [["label"]], coursetypes: [["name"]], subjects: [["course", "part", "name", "type"]],
-  centers: [["code"]], users: [["username"]], students: [["enrollNo"]], examschedules: [["examId"]], examforms: [["schedule", "rollNo"], ["schedule", "student", "part"]],
+  centers: [["code"]], users: [["username"]], students: [["enrollNo", "sharedEnrollNo"]], examschedules: [["examId"]], examforms: [["schedule", "rollNo"], ["schedule", "student", "part"]],
   marks: [["schedule", "student", "part"]], partonemarks: [["student", "schedule"]], resultpublishes: [["publishId"]], items: [["code"]], roles: [["key"]],
 };
 
@@ -22,8 +24,9 @@ class FakeCollection {
   }
   violates(doc) {
     for (const keys of UNIQUE[this.name] || []) {
-      if (keys.some((k) => doc[k] === undefined)) continue;
-      if (this.docs.some((d) => keys.every((k) => String(d[k]) === String(doc[k])))) return keys.join("+");
+      const nullable = NULLABLE[this.name] || [];
+      if (keys.some((k) => doc[k] === undefined && !nullable.includes(k))) continue;
+      if (this.docs.some((d) => keys.every((k) => String(d[k] ?? null) === String(doc[k] ?? null)))) return keys.join("+");
     }
     return null;
   }
@@ -56,7 +59,8 @@ const fakeDb = () => { const cols = {}; return { cols, col: (name) => (cols[name
 (async () => {
   const file = process.argv[2];
   if (!file) { console.error("Usage: node src/import/selftest.js path/to/dump.sql"); process.exit(1); }
-  const result = transform(parseDump(file).data);
+  const data = parseDump(file).data;
+  const result = transform(data);
   const db = fakeDb();
   const hash = async (p) => "hash:" + p.length;
   let failures = 0;
@@ -87,8 +91,9 @@ const fakeDb = () => { const cols = {}; return { cols, col: (name) => (cols[name
   check("no dangling references", dangling === 0, String(dangling));
   const withForm = db.col("marks").docs.filter((m) => m.examForm !== undefined);
   check("marks with a form point at an existing form", withForm.every((m) => db.col("examforms").docs.some((f) => String(f._id) === String(m.examForm))));
-  const changed = db.col("students").docs.filter((x) => x.legacyEnrollNo !== undefined);
-  check("shared enrollment numbers were replaced by normal-format numbers", changed.length === 192 && changed.every((x) => /^\d{7}$/.test(x.enrollNo) && x.enrollNo !== x.legacyEnrollNo), `${changed.length} changed`);
+  const shared = db.col("students").docs.filter((x) => x.sharedEnrollNo !== undefined);
+  check("shared enrollment numbers are kept as they are", shared.length === 192 && shared.every((x) => db.col("students").docs.some((y) => y !== x && y.enrollNo === x.enrollNo)), `${shared.length} shared`);
+  check("no enrollment number was changed", (() => { const original = new Map(data.student.map((r) => [r.sid, String(r.enrollment_no)])); return result.collections.find((c) => c.key === "student").docs.every((x) => x.enrollNo === original.get(x.legacyId)); })());
   check("no enrollment number carries a suffix", db.col("students").docs.every((x) => /^\d+$/.test(x.enrollNo)));
   check("no undefined/null leaks into stored documents", db.col("students").docs.every((s) => Object.values(s).every((v) => v !== undefined && v !== null)));
 

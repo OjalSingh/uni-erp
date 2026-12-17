@@ -11,7 +11,8 @@
     "import-selftest": "node src/import/selftest.js",
     "import-photos": "node src/import/photos.js",
     "seed-templates": "node src/seed-templates.js",
-    "rbac-selftest": "node src/rbac-selftest.js"
+    "rbac-selftest": "node src/rbac-selftest.js",
+    "restore-enroll-nos": "node src/restore-enroll-nos.js"
   },
   "keywords": [],
   "author": "",

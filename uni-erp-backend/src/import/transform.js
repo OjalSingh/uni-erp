@@ -133,37 +133,19 @@ function transform(data) {
   const acBySid = new Set(data.admitcard.map((a) => a.sid));
   void acBySid;
   const students = [];
-  const keepers = new Map(); // enrollment_no -> sid that keeps the number
-  // Numbers are "<2-digit session year><5-digit running number>". A student whose number is shared gets the next free one in their session's series.
-  const usedNumbers = new Set(data.student.map((r) => String(r.enrollment_no)));
-  const lastInSeries = new Map();
-  for (const r of data.student) {
-    const m = /^(\d{2})(\d{5})$/.exec(String(r.enrollment_no));
-    if (m) lastInSeries.set(m[1], Math.max(lastInSeries.get(m[1]) || 0, Number(m[2])));
-  }
-  const nextFreeNumber = (session) => {
-    const prefix = String(session || "").slice(2, 4);
-    if (!/^\d{2}$/.test(prefix)) throw new Error(`Cannot number a student with session "${session}"`);
-    let seq = (lastInSeries.get(prefix) || 0) + 1;
-    while (usedNumbers.has(prefix + String(seq).padStart(5, "0"))) seq++;
-    if (seq > 99999) throw new Error(`Enrollment number series ${prefix} is full`);
-    lastInSeries.set(prefix, seq);
-    const n = prefix + String(seq).padStart(5, "0");
-    usedNumbers.add(n);
-    return n;
-  };
+  const firstWithNumber = new Map(); // enrollment_no -> sid of the first student that has it
+  // Enrollment numbers are imported exactly as they are, even when two students share one
   const referenced = new Set([...data.admitcard.map((a) => a.sid), ...data.marks.map((m) => m.student_id)]);
   const sortedStudents = [...data.student].sort((a, b) => (referenced.has(b.sid) - referenced.has(a.sid)) || a.sid - b.sid);
   for (const r of sortedStudents) {
     const issues = [];
-    let enrollNo = String(r.enrollment_no);
-    let legacyEnrollNo;
-    if (keepers.has(r.enrollment_no)) {
-      legacyEnrollNo = enrollNo;
-      enrollNo = nextFreeNumber(r.stusession);
-      duplicateEnrollments.push({ enrollment_no: r.enrollment_no, kept_sid: keepers.get(r.enrollment_no), renamed_sid: r.sid, new_enrollment_no: enrollNo });
-      issues.push("enrollment number was shared with another student, so a new one was assigned");
-    } else keepers.set(r.enrollment_no, r.sid);
+    const enrollNo = String(r.enrollment_no);
+    let sharedEnrollNo;
+    if (firstWithNumber.has(enrollNo)) {
+      sharedEnrollNo = r.sid;
+      duplicateEnrollments.push({ enrollment_no: enrollNo, first_sid: firstWithNumber.get(enrollNo), other_sid: r.sid });
+      issues.push("enrollment number is shared with another student (kept as it is)");
+    } else firstWithNumber.set(enrollNo, r.sid);
 
     const mobile = digits(r.mobileno);
     if (!mobile) issues.push("no mobile number"); else if (!MOBILE.test(mobile)) issues.push("mobile number is not 10 digits");
@@ -183,7 +165,7 @@ function transform(data) {
 
     if (issues.length) attention.push({ sid: r.sid, enrollment_no: enrollNo, issues: issues.join("; ") });
     students.push({
-      legacyId: r.sid, enrollNo, legacyEnrollNo, center: r.franchise_id, session: r.stusession, examTerm: TERM[r.exam_term],
+      legacyId: r.sid, enrollNo, sharedEnrollNo, center: r.franchise_id, session: r.stusession, examTerm: TERM[r.exam_term],
       name: [clean(r.fname), clean(r.lname)].filter(Boolean).join(" "), fatherName: clean(r.father_name), mobile, email: validEmail,
       courseType: r.ctype_id, course: r.course_id, gender: GENDER[r.gender], dob, nationality: nat && /^indian$/i.test(nat) ? "Indian" : nat && nat[0].toUpperCase() + nat.slice(1).toLowerCase(),
       address: clean(r.address), state: stateName.get(r.stateid), city: cityName.get(r.cityid), pinCode: pin && /^\d{6}$/.test(pin) ? pin : undefined,
