@@ -4,12 +4,17 @@
   Run in PowerShell as Administrator, from the cloned repo:
     powershell -ExecutionPolicy Bypass -File C:\apps\uni-erp\deploy\windows\setup.ps1 -Domain erp.example.com
 
-  -Domain     the site's domain (its DNS A record must point at this server). Leave it out to serve plain http on the server's IP.
+  -Domain     the site's domain (its DNS A record must point at this server). Leave it out to use the server's IP.
+  -Port       serve the site on this port instead of 80/443, as plain http (for example 8080: http://erp.example.com:8080).
+              Automatic HTTPS needs ports 80 and 443, so leave this out when they are free.
+  -AppPort    the internal port the app itself listens on (default 5000; never opened to the internet)
   -BackupDir  where nightly database backups go (default C:\backups\uni-erp)
   -ImportSql  path to the old MySQL dump; imported once, only on a brand-new database
 #>
 param(
   [string]$Domain = "",
+  [int]$Port = 0,
+  [int]$AppPort = 5000,
   [string]$BackupDir = "C:\backups\uni-erp",
   [string]$ImportSql = ""
 )
@@ -123,9 +128,12 @@ if (Test-Path $envFile) {
   $bytes = New-Object byte[] 48
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $secret = -join ($bytes | ForEach-Object { $_.ToString("x2") })
-  if ($Domain) { $origin = "https://$Domain" } else { $origin = "http://localhost" }
+  if ($Port -gt 0) {
+    if ($Domain) { $hostPart = $Domain } else { $hostPart = "localhost" }
+    $origin = "http://${hostPart}:$Port"
+  } elseif ($Domain) { $origin = "https://$Domain" } else { $origin = "http://localhost" }
   @(
-    "PORT=5000",
+    "PORT=$AppPort",
     "MONGO_URI=mongodb://127.0.0.1:27017/uni-erp",
     "JWT_SECRET=$secret",
     "JWT_EXPIRES_IN=8h",
@@ -158,6 +166,9 @@ Run $npm @("run", "seed-templates")
 Pop-Location
 
 Step "5/9 Running the app as the Windows service 'uni-erp'"
+$appBusy = Get-NetTCPConnection -State Listen -LocalPort $AppPort -ErrorAction SilentlyContinue |
+  Where-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName -ne "node" }
+if ($appBusy) { Fail "Port $AppPort is already used by another program. Run again with a free one, for example -AppPort 5050 (if uni-erp-backend\.env already exists, also set PORT=5050 in it)." }
 if (-not (Get-Service uni-erp -ErrorAction SilentlyContinue)) {
   Run $nssm @("install", "uni-erp", $node, "app.js")
 }
@@ -174,19 +185,21 @@ if ((Get-Service uni-erp).Status -ne "Running") { Start-Service uni-erp }
 $ok = $false
 for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
   Start-Sleep -Seconds 2
-  try { $ok = (Invoke-WebRequest "http://127.0.0.1:5000/api/test" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { }
+  try { $ok = (Invoke-WebRequest "http://127.0.0.1:$AppPort/api/test" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { }
 }
 if (-not $ok) { Fail "The app did not start. Read $Logs\app.log for the reason." }
-Write-Host "  app answering on http://127.0.0.1:5000"
+Write-Host "  app answering on http://127.0.0.1:$AppPort"
 
-Step "6/9 Web server (Caddy) on ports 80/443"
-$busy = Get-NetTCPConnection -State Listen -LocalPort 80, 443 -ErrorAction SilentlyContinue |
+if ($Port -gt 0) { $webPorts = @($Port) } else { $webPorts = @(80, 443) }
+Step "6/9 Web server (Caddy) on port(s) $($webPorts -join ', ')"
+$busy = Get-NetTCPConnection -State Listen -LocalPort $webPorts -ErrorAction SilentlyContinue |
   Where-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName -ne "caddy" }
 if ($busy) {
   $who = ($busy | ForEach-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } | Sort-Object -Unique) -join ", "
-  Fail "Port 80 or 443 is already used by: $who (IIS shows up as 'System'). Stop it (for IIS: Stop-Service W3SVC; Set-Service W3SVC -StartupType Disabled) and run this again."
+  Fail "Port(s) $($webPorts -join ', ') already used by: $who (IIS shows up as 'System'). Choose a free port with -Port, or stop that program (for IIS: Stop-Service W3SVC; Set-Service W3SVC -StartupType Disabled), and run this again."
 }
-if ($Domain) { $site = $Domain } else { $site = ":80" }
+if ($Port -gt 0) { if ($Domain) { $site = "http://${Domain}:$Port" } else { $site = "http://:$Port" } }
+elseif ($Domain) { $site = $Domain } else { $site = ":80" }
 $caddyDir = Join-Path $Repo "deploy\windows\caddy"
 New-Item -ItemType Directory -Force $caddyDir | Out-Null
 $caddyfile = Join-Path $caddyDir "Caddyfile"
@@ -196,7 +209,7 @@ $caddyfile = Join-Path $caddyDir "Caddyfile"
   "        max_size 10MB",
   "    }",
   "    encode gzip",
-  "    reverse_proxy 127.0.0.1:5000",
+  "    reverse_proxy 127.0.0.1:$AppPort",
   "}"
 ) | Set-Content -Encoding ASCII $caddyfile
 if (-not (Get-Service caddy -ErrorAction SilentlyContinue)) {
@@ -210,14 +223,14 @@ Run $nssm @("set", "caddy", "Start", "SERVICE_AUTO_START")
 Restart-Service caddy -ErrorAction SilentlyContinue
 if ((Get-Service caddy).Status -ne "Running") { Start-Service caddy }
 
-Step "7/9 Firewall: opening 80 and 443 only"
-foreach ($port in 80, 443) {
+Step "7/9 Firewall: opening port(s) $($webPorts -join ', ') only"
+foreach ($port in $webPorts) {
   $name = "uni-erp web $port"
   if (-not (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow | Out-Null
   }
 }
-Write-Host "  done (MongoDB 27017 and the app's 5000 stay closed to the internet)"
+Write-Host "  done (MongoDB 27017 and the app's $AppPort stay closed to the internet)"
 
 Step "8/9 Nightly backup at 02:00 to $BackupDir"
 New-Item -ItemType Directory -Force $BackupDir | Out-Null
@@ -233,13 +246,16 @@ if ($mongodump) {
 
 Step "9/9 Checking the site"
 Start-Sleep -Seconds 3
-$listening = Get-NetTCPConnection -State Listen -LocalPort 80 -ErrorAction SilentlyContinue
-if ((Get-Service caddy).Status -eq "Running" -and $listening) { Write-Host "  Caddy is running and listening on port 80" }
+$listening = Get-NetTCPConnection -State Listen -LocalPort $webPorts[0] -ErrorAction SilentlyContinue
+if ((Get-Service caddy).Status -eq "Running" -and $listening) { Write-Host "  Caddy is running and listening on port $($webPorts[0])" }
 else { Write-Host "  Caddy is not listening yet; read $Logs\caddy.log" -ForegroundColor Yellow }
 
 Write-Host ""
 Write-Host "Done." -ForegroundColor Green
-if ($Domain) {
+if ($Port -gt 0) {
+  if ($Domain) { Write-Host "  Site: http://${Domain}:$Port" } else { Write-Host "  Site: http://<this server's IP>:$Port" }
+  Write-Host "  Plain http: logins are not encrypted. For HTTPS, ports 80 and 443 must be free; then rerun without -Port."
+} elseif ($Domain) {
   Write-Host "  Site: https://$Domain  (the HTTPS certificate is fetched on the first visit; this needs the domain's DNS pointing here and ports 80/443 open)"
 } else {
   Write-Host "  Site: http://<this server's IP>  (plain http; rerun with -Domain once you have a domain to get HTTPS)"
