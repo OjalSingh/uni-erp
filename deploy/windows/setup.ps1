@@ -109,6 +109,11 @@ if (-not (Test-Path $caddy)) { Download "https://caddyserver.com/api/download?os
 $node = ExePath "node"
 if (-not $node -and (Test-Path "C:\Program Files\nodejs\node.exe")) { $node = "C:\Program Files\nodejs\node.exe" }
 if (-not $node) { Fail "Node.js was not found after installing. Close PowerShell, open it again as Administrator and rerun." }
+# The website build (Vite) needs Node 20.19+ or 22.12+; an older Node already on the server is not replaced automatically
+$nodeVersion = [version]((& $node --version).TrimStart("v"))
+if (($nodeVersion.Major -lt 20) -or ($nodeVersion.Major -eq 20 -and $nodeVersion.Minor -lt 19) -or ($nodeVersion.Major -eq 21) -or ($nodeVersion.Major -eq 22 -and $nodeVersion.Minor -lt 12)) {
+  Fail "This server has Node.js v$nodeVersion, which is too old (22.12 or newer is needed). Uninstall Node.js in Settings > Apps, close and reopen PowerShell as Administrator, delete the node_modules folders in uni-erp-frontend and uni-erp-backend, and run this again: it then installs the current version."
+}
 $mongo = Get-Service MongoDB -ErrorAction SilentlyContinue
 if (-not $mongo) { Fail "The MongoDB service was not found after installing. See $Temp and deploy\windows\README.md." }
 if ($mongo.Status -ne "Running") { Start-Service MongoDB }
@@ -117,8 +122,9 @@ Write-Host "  node $(& $node --version), MongoDB service running, NSSM and Caddy
 
 Step "2/9 Installing packages and building the website"
 $npm = Join-Path (Split-Path $node) "npm.cmd"
-Push-Location $Frontend; Run $npm @("ci"); Run $npm @("run", "build"); Pop-Location
-Push-Location $Backend;  Run $npm @("ci", "--omit=dev"); Pop-Location
+# npm install rather than npm ci: it also repairs a package-lock.json that has fallen behind package.json
+Push-Location $Frontend; Run $npm @("install", "--no-audit", "--no-fund"); Run $npm @("run", "build"); Pop-Location
+Push-Location $Backend;  Run $npm @("install", "--omit=dev", "--no-audit", "--no-fund"); Pop-Location
 
 Step "3/9 Writing uni-erp-backend\.env (kept as it is if it already exists)"
 $envFile = Join-Path $Backend ".env"
